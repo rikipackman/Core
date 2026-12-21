@@ -2,6 +2,8 @@ namespace core.Models;
 
 public class NutDetails
 {
+      public int UserId { get; set; }
+      
     public int Id {get;set;}
     
     public DateOnly Date { get; set; }

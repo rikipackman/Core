@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Mvc;
-
+using Microsoft.AspNetCore.Authorization;
 using core.Interfaces;
 using core.Models;
 
@@ -7,6 +7,7 @@ namespace core.Controllers;
 
 [ApiController]
 [Route("[controller]")]
+ [Authorize]
 public class NutDetailsController : ControllerBase
 {
     private readonly INutService nutService;

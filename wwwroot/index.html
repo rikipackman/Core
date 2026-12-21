@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ניהול אגוזים</title>
+  <style>
+    :root {
+      --bg: #f7f7f8;
+      --card: #fff;
+      --border: #e3e3e8;
+      --text: #1f2328;
+      --muted: #6b7280;
+      --primary: #2f6feb;
+      --danger: #d1453b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, "Segoe UI", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    header {
+      padding: 20px 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--card);
+    }
+    header h1 { margin: 0; font-size: 20px; }
+    header p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+    main {
+      max-width: 920px;
+      margin: 24px auto;
+      padding: 0 16px;
+      display: grid;
+      gap: 20px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    form {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    input {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font: inherit;
+      background: #fff;
+    }
+    input:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+    button {
+      padding: 9px 16px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      font: inherit;
+      cursor: pointer;
+      background: var(--primary);
+      color: #fff;
+    }
+    button.secondary { background: transparent; color: var(--text); border-color: var(--border); }
+    button.danger { background: transparent; color: var(--danger); border-color: var(--border); }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    .actions { display: flex; gap: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px 8px; text-align: right; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 13px; }
+    tr:last-child td { border-bottom: none; }
+    .empty { color: var(--muted); text-align: center; padding: 24px 0; }
+    .status {
+      min-height: 20px;
+      font-size: 14px;
+    }
+    .status.error { color: var(--danger); }
+    .status.ok { color: #1a7f37; }
+    .row-edit { background: #fdf6e3; }
+    td input { padding: 6px 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ניהול אגוזים</h1>
+    <p>הוספה, עריכה ומחיקה של רשומות</p>
+  </header>
+
+  <main>
+    <!-- טופס הוספה -->
+    <section class="card">
+      <form id="add-form">
+        <div>
+          <label for="name">שם</label>
+          <input id="name" name="name" required maxlength="100" />
+        </div>
+        <div>
+          <label for="date">תאריך</label>
+          <input id="date" name="date" type="date" required />
+        </div>
+        <div>
+          <label for="weight">משקל (גרם)</label>
+          <input id="weight" name="weight" type="number" step="0.1" min="0" required />
+        </div>
+        <div>
+          <button type="submit">הוספה</button>
+        </div>
+      </form>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <!-- טבלת רשומות -->
+    <section class="card">
+      <table>
+        <thead>
+          <tr>
+            <th>מזהה</th>
+            <th>שם</th>
+            <th>תאריך</th>
+            <th>משקל</th>
+            <th>מחיר</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div id="empty" class="empty" hidden>אין רשומות</div>
+    </section>
+  </main>
+
+  <script>
+    // הכתובת היחסית עובדת כי ה-UI מוגש מאותו שרת API
+    const API = "/NutDetails";
+    let editingId = null;
+
+    const statusEl = document.getElementById("status");
+    const rowsEl = document.getElementById("rows");
+    const emptyEl = document.getElementById("empty");
+    const formEl = document.getElementById("add-form");
+
+    function setStatus(msg, kind = "") {
+      statusEl.textContent = msg;
+      statusEl.className = "status " + kind;
+    }
+
+    // קריאה ל-API עם טיפול אחיד בשגיאות
+    async function api(path = "", options = {}) {
+      const res = await fetch(API + path, {
+        headers: { "Content-Type": "application/json" },
+        ...options
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        // 503 מגיע מהמידלוור של סגירת החנות, 500 מהמידלוור של שגיאות
+        throw new Error(text || `שגיאה (${res.status})`);
+      }
+      const ct = res.headers.get("content-type") || "";
+      return ct.includes("application/json") ? res.json() : await res.text();
+    }
+
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
+      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+    // המחיר מחושב בשרת (property מחושב ב-C#), לא נשלח ב-POST/PUT
+    async function load() {
+      let items;
+      try {
+        items = await api();
+      } catch (e) {
+        setStatus("טעינה נכשלה: " + e.message, "error");
+        return;
+      }
+      render(items);
+    }
+
+    function render(items) {
+      rowsEl.innerHTML = "";
+      emptyEl.hidden = items.length > 0;
+
+      for (const it of items) {
+        const tr = document.createElement("tr");
+        if (it.id === editingId) {
+          tr.className = "row-edit";
+          tr.innerHTML = `
+            <td>${it.id}</td>
+            <td><input data-field="name" value="${esc(it.name)}" maxlength="100" /></td>
+            <td><input data-field="date" type="date" value="${esc(it.date)}" /></td>
+            <td><input data-field="weight" type="number" step="0.1" min="0" value="${it.weight}" /></td>
+            <td>${typeof it.price === "number" ? it.price.toFixed(2) : ""}</td>
+            <td class="actions">
+              <button data-action="save">שמירה</button>
+              <button class="secondary" data-action="cancel">ביטול</button>
+            </td>`;
+          tr.querySelector('[data-action="save"]').onclick = () => saveRow(tr, it.id);
+          tr.querySelector('[data-action="cancel"]').onclick = () => { editingId = null; setStatus(""); load(); };
+        } else {
+          tr.innerHTML = `
+            <td>${it.id}</td>
+            <td>${esc(it.name)}</td>
+            <td>${esc(it.date)}</td>
+            <td>${it.weight}</td>
+            <td>${typeof it.price === "number" ? it.price.toFixed(2) : ""}</td>
+            <td class="actions">
+              <button class="secondary" data-action="edit">עריכה</button>
+              <button class="danger" data-action="delete">מחיקה</button>
+            </td>`;
+          tr.querySelector('[data-action="edit"]').onclick = () => { editingId = it.id; setStatus(""); load(); };
+          tr.querySelector('[data-action="delete"]').onclick = () => removeRow(it.id);
+        }
+        rowsEl.appendChild(tr);
+      }
+    }
+
+    async function saveRow(tr, id) {
+      const get = (f) => tr.querySelector(`[data-field="${f}"]`).value;
+      const body = {
+        id,
+        name: get("name"),
+        date: get("date"),
+        weight: Number(get("weight"))
+      };
+      if (!body.name || !body.date || !(body.weight >= 0)) {
+        setStatus("יש למלא את כל השדות בערכים תקינים.", "error");
+        return;
+      }
+      try {
+        await api("/" + id, { method: "PUT", body: JSON.stringify(body) });
+        editingId = null;
+        setStatus("הרשומה עודכנה.", "ok");
+        load();
+      } catch (e) {
+        setStatus("עדכון נכשל: " + e.message, "error");
+      }
+    }
+
+    async function removeRow(id) {
+      if (!confirm("למחוק את הרשומה?")) return;
+      try {
+        await api("/" + id, { method: "DELETE" });
+        setStatus("הרשומה נמחקה.", "ok");
+        load();
+      } catch (e) {
+        setStatus("מחיקה נכשלה: " + e.message, "error");
+      }
+    }
+
+    formEl.addEventListener("submit", async (ev) => {
+      ev.preventDefault();
+      const body = {
+        id: 0, // השרת מקצה מזהה חדש
+        name: document.getElementById("name").value.trim(),
+        date: document.getElementById("date").value,
+        weight: Number(document.getElementById("weight").value)
+      };
+      try {
+        await api("", { method: "POST", body: JSON.stringify(body) });
+        formEl.reset();
+        setStatus("הרשומה נוספה.", "ok");
+        load();
+      } catch (e) {
+        setStatus("הוספה נכשלה: " + e.message, "error");
+      }
+    });
+
+    // תאריך ברירת מחדל = היום
+    document.getElementById("date").value = new Date().toISOString().slice(0, 10);
+    load();
+  </script>
+</body>
+</html>
