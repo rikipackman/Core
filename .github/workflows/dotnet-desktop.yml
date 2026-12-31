@@ -20,7 +20,7 @@ jobs:
         dotnet-version: 9.0.x
 
     - name: Restore
-      run: dotnet restore Core/core.csproj
+      run: dotnet restore core.csproj
 
     - name: Build
-      run: dotnet build Core/core.csproj --no-restore --configuration Release
+      run: dotnet build core.csproj --no-restore --configuration Release
