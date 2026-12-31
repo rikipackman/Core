@@ -26,7 +26,7 @@ namespace core.Services
 
     public static partial class NutExtensions
     {
-        public static IServiceCollection addActiveUser(this IServiceCollection services)
+        public static IServiceCollection AddActiveUser(this IServiceCollection services)
         {
             services.AddScoped<IActiveUser, ActiveUserService>();
             return services;

@@ -15,7 +15,7 @@ namespace core.Services
 
         public NutRepository(IWebHostEnvironment webHost)
         {
-            filePath = Path.Combine(webHost.ContentRootPath, "Data", "Nuts.json");
+            filePath = Path.Combine(webHost.ContentRootPath, "Data", "Nut.json");
             using var jsonFile = File.OpenText(filePath);
             nuts = JsonSerializer.Deserialize<List<NutDetails>>(jsonFile.ReadToEnd(),
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true })

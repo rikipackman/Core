@@ -139,8 +139,8 @@
   </main>
 
   <script>
-    // הכתובת היחסית עובדת כי ה-UI מוגש מאותו שרת API
-    const API = "/NutDetails";
+    // גרסת דמו סטטית ל-GitHub Pages: אין שרת API, הנתונים נשמרים ב-localStorage
+    const STORAGE_KEY = "nuts";
     let editingId = null;
 
     const statusEl = document.getElementById("status");
@@ -153,34 +153,25 @@
       statusEl.className = "status " + kind;
     }
 
-    // קריאה ל-API עם טיפול אחיד בשגיאות
-    async function api(path = "", options = {}) {
-      const res = await fetch(API + path, {
-        headers: { "Content-Type": "application/json" },
-        ...options
-      });
-      if (!res.ok) {
-        const text = await res.text();
-        // 503 מגיע מהמידלוור של סגירת החנות, 500 מהמידלוור של שגיאות
-        throw new Error(text || `שגיאה (${res.status})`);
+    // המחיר מחושב כמו ב-NutDetails.cs: (Weight*4/0.9)/100
+    const priceOf = (weight) => (weight * 4 / 0.9) / 100;
+
+    // קריאה/כתיבה ל-localStorage — מחליף את שכבת ה-API
+    const readAll = () => {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        return raw ? JSON.parse(raw) : [];
+      } catch {
+        return [];
       }
-      const ct = res.headers.get("content-type") || "";
-      return ct.includes("application/json") ? res.json() : await res.text();
-    }
+    };
+    const writeAll = (items) => localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
 
     const esc = (s) => String(s ?? "").replace(/[&<>"']/g,
       (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-    // המחיר מחושב בשרת (property מחושב ב-C#), לא נשלח ב-POST/PUT
-    async function load() {
-      let items;
-      try {
-        items = await api();
-      } catch (e) {
-        setStatus("טעינה נכשלה: " + e.message, "error");
-        return;
-      }
-      render(items);
+    function load() {
+      render(readAll());
     }
 
     function render(items) {
@@ -189,6 +180,7 @@
 
       for (const it of items) {
         const tr = document.createElement("tr");
+        const price = priceOf(it.weight);
         if (it.id === editingId) {
           tr.className = "row-edit";
           tr.innerHTML = `
@@ -196,7 +188,7 @@
             <td><input data-field="name" value="${esc(it.name)}" maxlength="100" /></td>
             <td><input data-field="date" type="date" value="${esc(it.date)}" /></td>
             <td><input data-field="weight" type="number" step="0.1" min="0" value="${it.weight}" /></td>
-            <td>${typeof it.price === "number" ? it.price.toFixed(2) : ""}</td>
+            <td>${price.toFixed(2)}</td>
             <td class="actions">
               <button data-action="save">שמירה</button>
               <button class="secondary" data-action="cancel">ביטול</button>
@@ -209,7 +201,7 @@
             <td>${esc(it.name)}</td>
             <td>${esc(it.date)}</td>
             <td>${it.weight}</td>
-            <td>${typeof it.price === "number" ? it.price.toFixed(2) : ""}</td>
+            <td>${price.toFixed(2)}</td>
             <td class="actions">
               <button class="secondary" data-action="edit">עריכה</button>
               <button class="danger" data-action="delete">מחיקה</button>
@@ -221,7 +213,7 @@
       }
     }
 
-    async function saveRow(tr, id) {
+    function saveRow(tr, id) {
       const get = (f) => tr.querySelector(`[data-field="${f}"]`).value;
       const body = {
         id,
@@ -233,43 +225,46 @@
         setStatus("יש למלא את כל השדות בערכים תקינים.", "error");
         return;
       }
-      try {
-        await api("/" + id, { method: "PUT", body: JSON.stringify(body) });
-        editingId = null;
-        setStatus("הרשומה עודכנה.", "ok");
-        load();
-      } catch (e) {
-        setStatus("עדכון נכשל: " + e.message, "error");
+      const items = readAll();
+      const idx = items.findIndex((n) => n.id === id);
+      if (idx === -1) {
+        setStatus("עדכון נכשל: הרשומה לא נמצאה.", "error");
+        return;
       }
+      items[idx] = body;
+      writeAll(items);
+      editingId = null;
+      setStatus("הרשומה עודכנה.", "ok");
+      load();
     }
 
-    async function removeRow(id) {
+    function removeRow(id) {
       if (!confirm("למחוק את הרשומה?")) return;
-      try {
-        await api("/" + id, { method: "DELETE" });
-        setStatus("הרשומה נמחקה.", "ok");
-        load();
-      } catch (e) {
-        setStatus("מחיקה נכשלה: " + e.message, "error");
-      }
+      const items = readAll().filter((n) => n.id !== id);
+      writeAll(items);
+      setStatus("הרשומה נמחקה.", "ok");
+      load();
     }
 
-    formEl.addEventListener("submit", async (ev) => {
+    formEl.addEventListener("submit", (ev) => {
       ev.preventDefault();
+      const items = readAll();
+      const nextId = items.length === 0 ? 1 : Math.max(...items.map((n) => n.id)) + 1;
       const body = {
-        id: 0, // השרת מקצה מזהה חדש
+        id: nextId,
         name: document.getElementById("name").value.trim(),
         date: document.getElementById("date").value,
         weight: Number(document.getElementById("weight").value)
       };
-      try {
-        await api("", { method: "POST", body: JSON.stringify(body) });
-        formEl.reset();
-        setStatus("הרשומה נוספה.", "ok");
-        load();
-      } catch (e) {
-        setStatus("הוספה נכשלה: " + e.message, "error");
+      if (!body.name || !body.date || !(body.weight >= 0)) {
+        setStatus("יש למלא את כל השדות בערכים תקינים.", "error");
+        return;
       }
+      items.push(body);
+      writeAll(items);
+      formEl.reset();
+      setStatus("הרשומה נוספה.", "ok");
+      load();
     });
 
     // תאריך ברירת מחדל = היום
